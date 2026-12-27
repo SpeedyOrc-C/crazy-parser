@@ -144,6 +144,76 @@ test("Object with fallback", () =>
 	assert(! (f({name: "123", parents: ["789"]}) instanceof TypeError))
 })
 
+test("Array keeps object defaults and drops undeclared keys", () =>
+{
+	const item = obj({name: str, age: num}, {age: 42})
+	const input = [{name: "Alice", extra: true}, {name: "David", age: "10"}]
+
+	assert.deepEqual(array(item)(input), [
+		{name: "Alice", age: 42},
+		{name: "David", age: 42},
+	])
+	assert.deepEqual(input, [{name: "Alice", extra: true}, {name: "David", age: "10"}])
+})
+
+test("Array preserves holes and keeps object defaults independent", () =>
+{
+	const fallback = {parents: ["Bob"], settings: {age: 42}}
+	const item = obj({parents: array(str), settings: obj({age: num})}, fallback)
+	const input = new Array(5)
+	input[1] = {}
+	input[3] = {parents: null}
+
+	const result = array(item)(input)
+	assert(! (result instanceof TypeError))
+	assert.equal(result.length, 5)
+	assert.deepEqual(Object.keys(result), ["1", "3"])
+	assert.deepEqual(result[1].parents, ["Bob"])
+	result[1].parents.push("Carol")
+	result[1].settings.age++
+	assert.deepEqual(result[3].parents, ["Bob"])
+	assert.deepEqual(fallback.parents, ["Bob"])
+	assert.equal(result[3].settings.age, 42)
+	assert.equal(fallback.settings.age, 42)
+})
+
+test("Array still copies unchanged input data", () =>
+{
+	const item = {parents: ["Bob"]}
+	const result = array(eq(item))([item])
+	assert(! (result instanceof TypeError))
+	result[0].parents.push("Carol")
+	assert.deepEqual(item.parents, ["Bob"])
+})
+
+test("Validators can return functions and class instances", () =>
+{
+	class Box
+	{
+		constructor(readonly value: number) {}
+	}
+
+	const box = new Box(42)
+	const method = () => box
+	const defaults = obj({method: eq(method), box: eq(box)}, {method, box})
+	const items = array(defaults)([{}])
+	assert(! (items instanceof TypeError))
+	assert.strictEqual(items[0].method, method)
+	assert.strictEqual(items[0].box, box)
+
+	const functions = array(x => () => x)([1])
+	assert(! (functions instanceof TypeError))
+	assert.equal(functions[0](), 1)
+})
+
+test("Array reports the failing index, key and validator error", () =>
+{
+	const result = array(obj({age: num}))([{age: 12}, {age: "10"}])
+
+	assert(result instanceof TypeError)
+	assert.equal(result.message, "Invalid index 1: Invalid key age: Expected number, got \"10\"")
+})
+
 test("Sequence", () =>
 {
 	const f = sequence(str, num, array(str))
@@ -155,6 +225,16 @@ test("Sequence", () =>
 	assert(f([42, 42, ["bar", "baz"]]) instanceof TypeError)
 	assert(f(["foo", "foo", ["bar", "baz"]]) instanceof TypeError)
 	assert(f(["foo", 42, [42, "baz"]]) instanceof TypeError)
+})
+
+test("Sequence keeps the validated value at each position", () =>
+{
+	const item = obj({b: num, c: num}, {c: 3})
+	const f = sequence(str, item, array(item))
+	const input = ["items", {b: 100, d: 4}, [{b: 5}]]
+
+	assert.deepEqual(f(input), ["items", {b: 100, c: 3}, [{b: 5, c: 3}]])
+	assert.deepEqual(input, ["items", {b: 100, d: 4}, [{b: 5}]])
 })
 
 test("Sum of Alternatives", () =>
