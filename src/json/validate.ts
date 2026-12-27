@@ -38,7 +38,8 @@ export const array: <A>(inner: Validator<A>) => Validator<A[]> = inner => input 
 	if (! Array.isArray(input))
 		return new TypeError(`Expected array, got ${JSON.stringify(input)}`)
 
-	for (let i in input)
+	const values = new Array(input.length)
+	for (const i in input)
 	{
 		const item = input[i]
 
@@ -46,9 +47,27 @@ export const array: <A>(inner: Validator<A>) => Validator<A[]> = inner => input 
 
 		if (result instanceof TypeError)
 			return new TypeError(`Invalid index ${i}: ${result.message}`)
+
+		// Only copy unchanged input data. A new value may not be cloneable.
+		values[i] = result === item && (Array.isArray(item) || isPlainObject(item))
+			? structuredClone(item)
+			: result
 	}
 
-	return structuredClone(input)
+	return values
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown>
+{
+	return typeof value == "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype
+}
+
+function copyFallback(value: unknown)
+{
+	if (Array.isArray(value))
+		return value.slice()
+
+	return isPlainObject(value) ? {...value} : value
 }
 
 export const obj: <Vs extends Record<string, any>, _Vs = Vs>(
@@ -69,7 +88,7 @@ export const obj: <Vs extends Record<string, any>, _Vs = Vs>(
 			if (! fallback || ! (key in fallback))
 				return new TypeError(`Missing key: ${key}`)
 
-			result[key] = (fallback as any)[key]
+			result[key] = copyFallback((fallback as any)[key])
 
 			continue
 		}
@@ -80,9 +99,9 @@ export const obj: <Vs extends Record<string, any>, _Vs = Vs>(
 		if (innerResult instanceof TypeError)
 		{
 			if (! fallback || ! (key in fallback))
-				return new TypeError(`Invalid key ${key}: ${result.message}`)
+				return new TypeError(`Invalid key ${key}: ${innerResult.message}`)
 
-			result[key] = (fallback as any)[key]
+			result[key] = copyFallback((fallback as any)[key])
 
 			continue
 		}
@@ -101,6 +120,8 @@ export const sequence: <Ts extends any[]>(...inners: { [k in keyof Ts]: Validato
 	if (input.length != inners.length)
 		return new TypeError(`Expected tuple of length ${inners.length}, got ${JSON.stringify(input)}`)
 
+	// Preserve the original tuple unless a validator replaces a value.
+	let values = input
 	for (const i in inners)
 	{
 		const validator = inners[i]
@@ -110,9 +131,17 @@ export const sequence: <Ts extends any[]>(...inners: { [k in keyof Ts]: Validato
 
 		if (result instanceof TypeError)
 			return new TypeError(`Invalid index ${i}: ${result.message}`)
+
+		if (! Object.is(result, item))
+		{
+			if (values === input)
+				values = input.slice()
+
+			values[i] = result
+		}
 	}
 
-	return input as any
+	return values as any
 }
 
 export const asum: <Ts extends any[]>(...inners: { [k in keyof Ts]: Validator<Ts[k]> }) => Validator<Ts[number]> = (...inners) => input =>
